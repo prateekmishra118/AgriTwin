@@ -1,0 +1,402 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  OPERATOR
+}
+
+enum CropType {
+  RICE
+  WHEAT
+  TOMATO
+  COTTON
+  MAIZE
+}
+
+enum GrowthStage {
+  SEEDLING
+  VEGETATIVE
+  FLOWERING
+  FRUITING
+  MATURE
+  HARVESTED
+}
+
+enum HealthStatus {
+  HEALTHY
+  WATER_STRESS
+  HEAT_STRESS
+  EXCESS_MOISTURE_RISK
+  CRITICAL
+}
+
+enum SensorType {
+  SOIL_MOISTURE
+  SOIL_TEMPERATURE
+  AIR_TEMPERATURE
+  HUMIDITY
+  RAINFALL
+  SOIL_PH
+  LIGHT_INTENSITY
+  WATER_LEVEL
+  ENERGY_CONSUMPTION
+}
+
+enum SensorStatus {
+  ACTIVE
+  INACTIVE
+  FAULT
+}
+
+enum ReadingStatus {
+  NORMAL
+  WARNING
+  CRITICAL
+}
+
+enum IrrigationStatus {
+  OFF
+  IRRIGATING
+  SCHEDULED
+}
+
+enum IrrigationMode {
+  OFF
+  AUTO
+  MANUAL
+}
+
+enum IrrigationTrigger {
+  AUTO
+  MANUAL
+  SCENARIO
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum AlertSeverity {
+  CRITICAL
+  WARNING
+  INFO
+}
+
+enum AlertType {
+  LOW_SOIL_MOISTURE
+  HIGH_TEMPERATURE
+  HIGH_HUMIDITY
+  LOW_WATER_RESERVE
+  EXCESSIVE_WATER_USE
+  CROP_STRESS
+  ABNORMAL_SENSOR_READING
+}
+
+enum AlertStatus {
+  ACTIVE
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+enum SimulationStatus {
+  DRAFT
+  RUN
+  APPLIED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String
+  role         UserRole @default(OPERATOR)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  irrigationEvents   IrrigationEvent[]
+  acknowledgedAlerts Alert[]           @relation("AlertAcknowledgedBy")
+  simulations        Simulation[]
+
+  @@map("users")
+}
+
+model Farm {
+  id                String   @id @default(cuid())
+  name              String
+  location          String
+  totalAreaHa       Float    @map("total_area_ha")
+  reservoirCapacityL Float   @default(60000) @map("reservoir_capacity_l")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  plots           Plot[]
+  weatherReadings WeatherReading[]
+
+  @@map("farms")
+}
+
+model Plot {
+  id     String @id @default(cuid())
+  farmId String @map("farm_id")
+  farm   Farm   @relation(fields: [farmId], references: [id], onDelete: Cascade)
+
+  code     String
+  name     String
+  areaHa   Float  @map("area_ha")
+  soilType String @map("soil_type")
+  rowIndex Int    @map("row_index")
+  colIndex Int    @map("col_index")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  crops           Crop[]
+  sensors         Sensor[]
+  twinState       DigitalTwinState?
+  irrigationZone  IrrigationZone?
+  alerts          Alert[]
+  recommendations Recommendation[]
+  simulations     Simulation[]
+
+  @@unique([farmId, code])
+  @@map("plots")
+}
+
+model Crop {
+  id     String @id @default(cuid())
+  plotId String @map("plot_id")
+  plot   Plot   @relation(fields: [plotId], references: [id], onDelete: Cascade)
+
+  cropType            CropType    @map("crop_type")
+  plantingDate        DateTime    @map("planting_date")
+  expectedHarvestDate DateTime    @map("expected_harvest_date")
+  growthStage         GrowthStage @default(SEEDLING) @map("growth_stage")
+
+  waterRequirementMm   Float @map("water_requirement_mm")
+  preferredTempMinC    Float @map("preferred_temp_min_c")
+  preferredTempMaxC    Float @map("preferred_temp_max_c")
+  preferredMoistureMin Float @map("preferred_moisture_min")
+  preferredMoistureMax Float @map("preferred_moisture_max")
+
+  healthStatus     HealthStatus @default(HEALTHY) @map("health_status")
+  estimatedYieldKg Float?       @map("estimated_yield_kg")
+  isActive         Boolean      @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([plotId])
+  @@map("crops")
+}
+
+model Sensor {
+  id     String @id @default(cuid())
+  plotId String @map("plot_id")
+  plot   Plot   @relation(fields: [plotId], references: [id], onDelete: Cascade)
+
+  type      SensorType
+  unit      String
+  normalMin Float        @map("normal_min")
+  normalMax Float        @map("normal_max")
+  status    SensorStatus @default(ACTIVE)
+
+  lastValue     Float?    @map("last_value")
+  lastReadingAt DateTime? @map("last_reading_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  readings SensorReading[]
+
+  @@unique([plotId, type])
+  @@index([plotId])
+  @@map("sensors")
+}
+
+model SensorReading {
+  id       String @id @default(cuid())
+  sensorId String @map("sensor_id")
+  sensor   Sensor @relation(fields: [sensorId], references: [id], onDelete: Cascade)
+
+  value     Float
+  status    ReadingStatus @default(NORMAL)
+  timestamp DateTime      @default(now())
+
+  @@index([sensorId, timestamp])
+  @@index([timestamp])
+  @@map("sensor_readings")
+}
+
+model DigitalTwinState {
+  id     String @id @default(cuid())
+  plotId String @unique @map("plot_id")
+  plot   Plot   @relation(fields: [plotId], references: [id], onDelete: Cascade)
+
+  soilMoisture      Float @map("soil_moisture")
+  soilTemperature   Float @map("soil_temperature")
+  soilPh            Float @map("soil_ph")
+  airTemperature    Float @map("air_temperature")
+  humidity          Float
+  rainfall          Float
+  recentRainfallMm  Float @default(0) @map("recent_rainfall_mm")
+  lightIntensity    Float @map("light_intensity")
+  stressIndex       Float @default(0) @map("stress_index")
+
+  irrigationStatus IrrigationStatus @default(OFF) @map("irrigation_status")
+  cropHealth       HealthStatus     @default(HEALTHY) @map("crop_health")
+  riskLevel        RiskLevel        @default(LOW) @map("risk_level")
+
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("digital_twin_states")
+}
+
+model IrrigationZone {
+  id     String @id @default(cuid())
+  plotId String @unique @map("plot_id")
+  plot   Plot   @relation(fields: [plotId], references: [id], onDelete: Cascade)
+
+  mode              IrrigationMode @default(AUTO)
+  moistureThreshold Float          @default(40) @map("moisture_threshold")
+  isIrrigating      Boolean        @default(false) @map("is_irrigating")
+  waterUsedTotalL   Float          @default(0) @map("water_used_total_l")
+
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  events IrrigationEvent[]
+
+  @@map("irrigation_zones")
+}
+
+model IrrigationEvent {
+  id     String         @id @default(cuid())
+  zoneId String         @map("zone_id")
+  zone   IrrigationZone @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+
+  triggeredBy     IrrigationTrigger @map("triggered_by")
+  startedByUserId String?           @map("started_by_user_id")
+  startedByUser   User?             @relation(fields: [startedByUserId], references: [id])
+
+  startedAt       DateTime  @default(now()) @map("started_at")
+  endedAt         DateTime? @map("ended_at")
+  durationMinutes Float?    @map("duration_minutes")
+  waterUsedL      Float     @default(0) @map("water_used_l")
+
+  @@index([zoneId, startedAt])
+  @@map("irrigation_events")
+}
+
+model WeatherReading {
+  id     String @id @default(cuid())
+  farmId String @map("farm_id")
+  farm   Farm   @relation(fields: [farmId], references: [id], onDelete: Cascade)
+
+  temperature    Float
+  humidity       Float
+  rainfall       Float
+  windSpeedKmh   Float    @map("wind_speed_kmh")
+  lightIntensity Float    @map("light_intensity")
+  timestamp      DateTime @default(now())
+
+  @@index([farmId, timestamp])
+  @@map("weather_readings")
+}
+
+model Alert {
+  id     String @id @default(cuid())
+  plotId String @map("plot_id")
+  plot   Plot   @relation(fields: [plotId], references: [id], onDelete: Cascade)
+
+  severity AlertSeverity
+  type     AlertType
+  message  String
+  cause    String?
+  trigger  String?
+  value    Float?
+  status   AlertStatus @default(ACTIVE)
+
+  createdAt        DateTime  @default(now()) @map("created_at")
+  acknowledgedAt   DateTime? @map("acknowledged_at")
+  acknowledgedById String?   @map("acknowledged_by_id")
+  acknowledgedBy   User?     @relation("AlertAcknowledgedBy", fields: [acknowledgedById], references: [id])
+  resolvedAt       DateTime? @map("resolved_at")
+
+  recommendations Recommendation[]
+
+  @@index([plotId, type, status])
+  @@index([status, createdAt])
+  @@map("alerts")
+}
+
+model Recommendation {
+  id      String  @id @default(cuid())
+  plotId  String  @map("plot_id")
+  plot    Plot    @relation(fields: [plotId], references: [id], onDelete: Cascade)
+  alertId String? @map("alert_id")
+  alert   Alert?  @relation(fields: [alertId], references: [id], onDelete: Cascade)
+
+  title       String
+  description String
+  action      String
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([plotId])
+  @@map("recommendations")
+}
+
+model Simulation {
+  id     String @id @default(cuid())
+  plotId String @map("plot_id")
+  plot   Plot   @relation(fields: [plotId], references: [id], onDelete: Cascade)
+
+  createdById String @map("created_by_id")
+  createdBy   User   @relation(fields: [createdById], references: [id])
+
+  name   String
+  status SimulationStatus @default(DRAFT)
+
+  temperatureChange    Float  @default(0) @map("temperature_change")
+  rainfallChange       Float  @default(0) @map("rainfall_change")
+  irrigationLevel      Float  @default(0) @map("irrigation_level")
+  soilMoistureOverride Float? @map("soil_moisture_override")
+  humidityChange       Float  @default(0) @map("humidity_change")
+  horizonHours         Int    @default(24) @map("horizon_hours")
+
+  impactReasons     String[] @map("impact_reasons")
+  recommendedAction String?  @map("recommended_action")
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  ranAt     DateTime? @map("ran_at")
+  appliedAt DateTime? @map("applied_at")
+
+  results SimulationResult[]
+
+  @@index([plotId, createdAt])
+  @@map("simulations")
+}
+
+model SimulationResult {
+  id           String     @id @default(cuid())
+  simulationId String     @map("simulation_id")
+  simulation   Simulation @relation(fields: [simulationId], references: [id], onDelete: Cascade)
+
+  metric         String
+  unit           String?
+  currentValue   Float   @map("current_value")
+  baselineValue  Float   @map("baseline_value")
+  simulatedValue Float   @map("simulated_value")
+  changePercent  Float   @map("change_percent")
+  currentLabel   String? @map("current_label")
+  simulatedLabel String? @map("simulated_label")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([simulationId])
+  @@map("simulation_results")
+}
